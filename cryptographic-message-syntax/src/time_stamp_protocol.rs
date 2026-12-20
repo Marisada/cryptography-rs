@@ -258,12 +258,8 @@ where
         )?);
 
         // Verify nonce was reflected, if present.
-        if res.is_success() {
-            if let Some(tst_info) = res.tst_info()? {
-                if tst_info.nonce != request.nonce {
-                    return Err(TimeStampError::NonceMismatch);
-                }
-            }
+        if res.is_success() && let Some(tst_info) = res.tst_info()? && tst_info.nonce != request.nonce {
+            return Err(TimeStampError::NonceMismatch);
         }
 
         Ok(res)
