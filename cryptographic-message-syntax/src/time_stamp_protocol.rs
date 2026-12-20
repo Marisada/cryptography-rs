@@ -17,7 +17,7 @@ use {
         encode::Values,
         Integer, OctetString,
     },
-    ring::rand::SecureRandom,
+    aws_lc_rs::rand::SecureRandom,
     std::{convert::Infallible, ops::Deref},
     x509_certificate::DigestAlgorithm,
 };
@@ -313,7 +313,7 @@ fn create_request(
     let digest = h.finish();
 
     let mut random = [0u8; 8];
-    ring::rand::SystemRandom::new()
+    aws_lc_rs::rand::SystemRandom::new()
         .fill(&mut random)
         .map_err(|_| TimeStampError::Random)?;
 

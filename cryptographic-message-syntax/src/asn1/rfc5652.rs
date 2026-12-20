@@ -1404,7 +1404,7 @@ impl Time {
     }
 }
 
-impl From<Time> for chrono::DateTime<chrono::Utc> {
+impl From<Time> for time::UtcDateTime {
     fn from(t: Time) -> Self {
         match t {
             Time::UtcTime(utc) => *utc,

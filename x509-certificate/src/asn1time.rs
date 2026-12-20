@@ -6,15 +6,11 @@
 
 use {
     bcder::{
-        decode::{Constructed, DecodeError, Primitive, SliceSource, Source},
-        encode::{PrimitiveContent, Values},
-        Mode, Tag,
-    },
-    chrono::{Datelike, TimeZone, Timelike},
-    std::{
+        Mode, Tag, decode::{Constructed, DecodeError, Primitive, SliceSource, Source}, encode::{PrimitiveContent, Values},
+    }, std::{
         fmt::{Display, Formatter},
         io::Write,
-        ops::{Add, Deref},
+        ops::Deref,
         str::FromStr,
     },
 };
@@ -70,13 +66,13 @@ impl Time {
     }
 }
 
-impl From<chrono::DateTime<chrono::Utc>> for Time {
-    fn from(t: chrono::DateTime<chrono::Utc>) -> Self {
+impl From<time::UtcDateTime> for Time {
+    fn from(t: time::UtcDateTime) -> Self {
         Self::UtcTime(UtcTime(t))
     }
 }
 
-impl From<Time> for chrono::DateTime<chrono::Utc> {
+impl From<Time> for time::UtcDateTime {
     fn from(value: Time) -> Self {
         match value {
             Time::UtcTime(v) => v.into(),
@@ -88,21 +84,22 @@ impl From<Time> for chrono::DateTime<chrono::Utc> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Zone {
     Utc,
-    Offset(chrono::FixedOffset),
+    Offset(time::UtcOffset),
 }
 
 impl Display for Zone {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let format_description = time::macros::format_description!(version = 3, "[offset_hour sign:mandatory][offset_minute]");
         match self {
             Self::Utc => f.write_str("Z"),
-            Self::Offset(offset) => f.write_str(format!("{}", offset).replace(':', "").as_str()),
+            Self::Offset(offset) => f.write_str(&offset.format(&format_description).map_err(|_| std::fmt::Error)?),
         }
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GeneralizedTime {
-    time: chrono::NaiveDateTime,
+    time: time::PlainDateTime,
     fractional_seconds: bool,
     timezone: Zone,
 }
@@ -174,23 +171,23 @@ impl GeneralizedTime {
             std::str::from_utf8(&data[0..4]).map_err(|s| source.content_err(s.to_string()))?,
         )
         .map_err(|s| source.content_err(s.to_string()))?;
-        let month = u32::from_str(
+        let month = u8::from_str(
             std::str::from_utf8(&data[4..6]).map_err(|s| source.content_err(s.to_string()))?,
         )
         .map_err(|s| source.content_err(s.to_string()))?;
-        let day = u32::from_str(
+        let day = u8::from_str(
             std::str::from_utf8(&data[6..8]).map_err(|s| source.content_err(s.to_string()))?,
         )
         .map_err(|s| source.content_err(s.to_string()))?;
-        let hour = u32::from_str(
+        let hour = u8::from_str(
             std::str::from_utf8(&data[8..10]).map_err(|s| source.content_err(s.to_string()))?,
         )
         .map_err(|s| source.content_err(s.to_string()))?;
-        let minute = u32::from_str(
+        let minute = u8::from_str(
             std::str::from_utf8(&data[10..12]).map_err(|s| source.content_err(s.to_string()))?,
         )
         .map_err(|s| source.content_err(s.to_string()))?;
-        let second = u32::from_str(
+        let second = u8::from_str(
             std::str::from_utf8(&data[12..14]).map_err(|s| source.content_err(s.to_string()))?,
         )
         .map_err(|s| source.content_err(s.to_string()))?;
@@ -265,82 +262,76 @@ impl GeneralizedTime {
                         }
                     };
 
-                    let offset_hours = u32::from_str(
+                    let offset_hours = i32::from_str(
                         std::str::from_utf8(&remaining[1..3])
                             .map_err(|s| source.content_err(s.to_string()))?,
                     )
                     .map_err(|s| source.content_err(s.to_string()))?;
-                    let offset_minutes = u32::from_str(
-                        std::str::from_utf8(&remaining[3..])
+                    let offset_minutes = i32::from_str(
+                        std::str::from_utf8(&remaining[3..5])
                             .map_err(|s| source.content_err(s.to_string()))?,
                     )
                     .map_err(|s| source.content_err(s.to_string()))?;
 
-                    let offset_seconds = (offset_hours * 3600 + offset_minutes * 60) as i32;
+                    let offset_seconds = offset_hours * 3600 + offset_minutes * 60;
 
                     Zone::Offset(if east {
-                        chrono::FixedOffset::east_opt(offset_seconds)
-                            .ok_or_else(|| source.content_err("bad timezone time"))?
+                        time::UtcOffset::from_whole_seconds(offset_seconds)
+                            .map_err(|_| source.content_err("bad timezone time"))?
                     } else {
-                        chrono::FixedOffset::west_opt(offset_seconds)
-                            .ok_or_else(|| source.content_err("bad timezone offset"))?
+                        time::UtcOffset::from_whole_seconds(- offset_seconds)
+                            .map_err(|_| source.content_err("bad timezone offset"))?
                     })
                 }
             }
         };
 
-        if let chrono::LocalResult::Single(dt) =
-            chrono::Utc.with_ymd_and_hms(year, month, day, hour, minute, second)
-        {
-            if let Some(dt) = dt.with_nanosecond(nano) {
-                Ok(Self {
-                    time: dt.naive_utc(),
-                    fractional_seconds: allow_fractional_seconds,
-                    timezone,
-                })
-            } else {
-                Err(source.content_err("invalid time value"))
-            }
-        } else {
-            Err(source.content_err("invalid datetime value"))
-        }
+        let m = time::Month::try_from(month).map_err(|_| source.content_err("bad month"))?;
+        let d = time::Date::from_calendar_date(year, m, day).map_err(|_| source.content_err("bad date"))?;
+        let t = time::Time::from_hms_nano(hour, minute, second, nano).map_err(|_| source.content_err("bad time"))?;
+
+        Ok(Self {
+            time: time::PlainDateTime::new(d, t),
+            fractional_seconds: allow_fractional_seconds,
+            timezone,
+        })
     }
 }
 
 impl Display for GeneralizedTime {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        let format_description = if self.fractional_seconds && self.time.millisecond() > 0 {
+            time::macros::format_description!(version = 3, "[year][month][day][hour][minute][second].[subsecond digits:3]")
+        } else {
+            time::macros::format_description!(version = 3, "[year][month][day][hour][minute][second]")
+        };
         let str = format!(
             "{}{}",
-            self.time.format(if self.fractional_seconds {
-                "%Y%m%d%H%M%S%.f"
-            } else {
-                "%Y%m%d%H%M%S"
-            }),
+            self.time.format(&format_description).map_err(|_| std::fmt::Error)?,
             self.timezone
         );
         write!(f, "{}", str)
     }
 }
 
-impl From<GeneralizedTime> for chrono::DateTime<chrono::Utc> {
+impl From<GeneralizedTime> for time::UtcDateTime {
     fn from(gt: GeneralizedTime) -> Self {
         match gt.timezone {
             Zone::Utc => {
-                chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(gt.time, chrono::Utc)
+                time::UtcDateTime::new(gt.time.date(), gt.time.time())
             }
-            Zone::Offset(offset) => chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(
-                gt.time.add(offset),
-                chrono::Utc,
-            ),
+            Zone::Offset(offset) => {
+                time::OffsetDateTime::new_in_offset(gt.time.date(), gt.time.time(), offset).to_utc()
+            }
         }
     }
 }
 
-impl From<chrono::DateTime<chrono::Utc>> for GeneralizedTime {
-    fn from(utc: chrono::DateTime<chrono::Utc>) -> Self {
+impl From<time::UtcDateTime> for GeneralizedTime {
+    fn from(utc: time::UtcDateTime) -> Self {
         Self {
-            time: utc.naive_utc(),
-            fractional_seconds: utc.timestamp_subsec_micros() > 0,
+            time: time::PlainDateTime::new(utc.date(), utc.time()),
+            fractional_seconds: utc.millisecond() > 0,
             timezone: Zone::Utc,
         }
     }
@@ -359,15 +350,15 @@ impl PrimitiveContent for GeneralizedTime {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UtcTime(chrono::DateTime<chrono::Utc>);
+pub struct UtcTime(time::UtcDateTime);
 
-impl From<chrono::DateTime<chrono::Utc>> for UtcTime {
-    fn from(value: chrono::DateTime<chrono::Utc>) -> Self {
+impl From<time::UtcDateTime> for UtcTime {
+    fn from(value: time::UtcDateTime) -> Self {
         Self(value)
     }
 }
 
-impl From<UtcTime> for chrono::DateTime<chrono::Utc> {
+impl From<UtcTime> for time::UtcDateTime {
     fn from(value: UtcTime) -> Self {
         *value.deref()
     }
@@ -376,7 +367,7 @@ impl From<UtcTime> for chrono::DateTime<chrono::Utc> {
 impl UtcTime {
     /// Obtain a new instance with now as the time.
     pub fn now() -> Self {
-        Self(chrono::Utc::now())
+        Self(time::UtcDateTime::now())
     }
 
     pub fn take_from<S: Source>(cons: &mut Constructed<S>) -> Result<Self, DecodeError<S::Error>> {
@@ -399,23 +390,23 @@ impl UtcTime {
 
         let year = if year >= 50 { year + 1900 } else { year + 2000 };
 
-        let month = u32::from_str(
+        let month = u8::from_str(
             std::str::from_utf8(&data[2..4]).map_err(|s| prim.content_err(s.to_string()))?,
         )
         .map_err(|s| prim.content_err(s.to_string()))?;
-        let day = u32::from_str(
+        let day = u8::from_str(
             std::str::from_utf8(&data[4..6]).map_err(|s| prim.content_err(s.to_string()))?,
         )
         .map_err(|s| prim.content_err(s.to_string()))?;
-        let hour = u32::from_str(
+        let hour = u8::from_str(
             std::str::from_utf8(&data[6..8]).map_err(|s| prim.content_err(s.to_string()))?,
         )
         .map_err(|s| prim.content_err(s.to_string()))?;
-        let minute = u32::from_str(
+        let minute = u8::from_str(
             std::str::from_utf8(&data[8..10]).map_err(|s| prim.content_err(s.to_string()))?,
         )
         .map_err(|s| prim.content_err(s.to_string()))?;
-        let second = u32::from_str(
+        let second = u8::from_str(
             std::str::from_utf8(&data[10..12]).map_err(|s| prim.content_err(s.to_string()))?,
         )
         .map_err(|s| prim.content_err(s.to_string()))?;
@@ -424,13 +415,11 @@ impl UtcTime {
             return Err(prim.content_err("UTCTime must end with `Z`"));
         }
 
-        if let chrono::LocalResult::Single(dt) =
-            chrono::Utc.with_ymd_and_hms(year, month, day, hour, minute, second)
-        {
-            Ok(Self(dt))
-        } else {
-            Err(prim.content_err("invalid year month day hour minute second value"))
-        }
+        let m = time::Month::try_from(month).map_err(|_| prim.content_err("bad month"))?;
+        let d = time::Date::from_calendar_date(year, m, day).map_err(|_| prim.content_err("bad date"))?;
+        let t = time::Time::from_hms(hour, minute, second).map_err(|_| prim.content_err("bad time"))?;
+
+        Ok(Self(time::UtcDateTime::new(d, t)))
     }
 }
 
@@ -439,7 +428,7 @@ impl Display for UtcTime {
         let str = format!(
             "{:02}{:02}{:02}{:02}{:02}{:02}Z",
             self.0.year() % 100,
-            self.0.month(),
+            self.0.month() as u8,
             self.0.day(),
             self.0.hour(),
             self.0.minute(),
@@ -450,7 +439,7 @@ impl Display for UtcTime {
 }
 
 impl Deref for UtcTime {
-    type Target = chrono::DateTime<chrono::Utc>;
+    type Target = time::UtcDateTime;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -475,30 +464,25 @@ mod test {
 
     #[test]
     fn generalized_time() -> Result<(), ContentError> {
+        let utc = time::UtcDateTime::from_unix_timestamp(1643510772).unwrap();
         let gt = GeneralizedTime {
-            time: chrono::DateTime::from_timestamp(1643510772, 0)
-                .unwrap()
-                .naive_utc(),
+            time: time::PlainDateTime::new(utc.date(), utc.time()),
             fractional_seconds: false,
             timezone: Zone::Utc,
         };
         assert_eq!(gt.to_string(), "20220130024612Z");
 
         let gt = GeneralizedTime {
-            time: chrono::DateTime::from_timestamp(1643510772, 0)
-                .unwrap()
-                .naive_utc(),
+            time: time::PlainDateTime::new(utc.date(), utc.time()),
             fractional_seconds: false,
-            timezone: Zone::Offset(chrono::FixedOffset::east_opt(3600).unwrap()),
+            timezone: Zone::Offset(time::UtcOffset::from_whole_seconds(3600).unwrap()),
         };
         assert_eq!(gt.to_string(), "20220130024612+0100");
 
         let gt = GeneralizedTime {
-            time: chrono::DateTime::from_timestamp(1643510772, 0)
-                .unwrap()
-                .naive_utc(),
+            time: time::PlainDateTime::new(utc.date(), utc.time()),
             fractional_seconds: false,
-            timezone: Zone::Offset(chrono::FixedOffset::west_opt(7200).unwrap()),
+            timezone: Zone::Offset(time::UtcOffset::from_whole_seconds(-7200).unwrap()),
         };
         assert_eq!(gt.to_string(), "20220130024612-0200");
 
@@ -508,7 +492,7 @@ mod test {
             GeneralizedTimeAllowedTimezone::Z,
         )?;
         assert_eq!(gt.time.year(), 2022);
-        assert_eq!(gt.time.month(), 1);
+        assert_eq!(gt.time.month() as u8, 1);
         assert_eq!(gt.time.day(), 29);
         assert_eq!(gt.time.hour(), 13);
         assert_eq!(gt.time.minute(), 37);

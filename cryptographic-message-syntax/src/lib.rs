@@ -102,7 +102,7 @@ use {
     },
     bcder::{Integer, OctetString},
     pem::PemError,
-    ring::{digest::Digest, signature::UnparsedPublicKey},
+    aws_lc_rs::{digest::Digest, signature::UnparsedPublicKey},
     std::{
         collections::HashSet,
         fmt::{Debug, Display, Formatter},
@@ -938,7 +938,7 @@ impl TryFrom<&crate::asn1::rfc5652::SignerInfo> for SignerInfo {
                             .clone()
                             .decode(Time::take_from)?;
 
-                        let time = chrono::DateTime::from(time);
+                        let time = time::UtcDateTime::from(time);
 
                         Ok(time)
                     }
@@ -1008,7 +1008,7 @@ pub struct SignedAttributes {
     message_digest: Vec<u8>,
 
     /// The time the signature was created.
-    signing_time: Option<chrono::DateTime<chrono::Utc>>,
+    signing_time: Option<time::UtcDateTime>,
 
     /// The raw ASN.1 signed attributes.
     raw: crate::asn1::rfc5652::SignedAttributes,
@@ -1023,7 +1023,7 @@ impl SignedAttributes {
         &self.message_digest
     }
 
-    pub fn signing_time(&self) -> Option<&chrono::DateTime<chrono::Utc>> {
+    pub fn signing_time(&self) -> Option<&time::UtcDateTime> {
         self.signing_time.as_ref()
     }
 
@@ -1166,7 +1166,7 @@ mod tests {
             cert.verify_signed_data_with_algorithm(
                 IZZYSOFT_DATA,
                 signer.signature(),
-                &ring::signature::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY,
+                &aws_lc_rs::signature::RSA_PKCS1_2048_8192_SHA1_FOR_LEGACY_USE_ONLY,
             )
             .unwrap();
 

@@ -11,7 +11,7 @@ use {
         X509CertificateError as Error,
     },
     bcder::{encode::Values, ConstOid, OctetString, Oid},
-    ring::{digest, signature},
+    aws_lc_rs::{digest, signature},
     spki::ObjectIdentifier,
     std::fmt::{Display, Formatter},
 };

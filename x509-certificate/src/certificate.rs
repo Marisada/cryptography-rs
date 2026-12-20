@@ -9,21 +9,13 @@ use {
         InMemorySigningKeyPair, KeyAlgorithm, KeyInfoSigner, SignatureAlgorithm,
         X509CertificateError as Error, algorithm::DigestAlgorithm, asn1time::Time, rfc2986,
         rfc3280::Name, rfc5280, rfc5652, rfc5958::Attributes, rfc8017::RsaPublicKey, signing::Sign,
-    },
-    bcder::{
+    }, aws_lc_rs::signature as ringsig, bcder::{
         ConstOid, Mode, Oid,
         decode::Constructed,
         encode::Values,
         int::Integer,
         string::{BitString, OctetString},
-    },
-    bytes::Bytes,
-    chrono::{DateTime, Duration, Utc},
-    der::{Decode, Document},
-    ring::signature as ringsig,
-    signature::Signer,
-    spki::EncodePublicKey,
-    std::{
+    }, bytes::Bytes, der::{Decode, Document}, signature::Signer, spki::EncodePublicKey, std::{
         cmp::Ordering,
         collections::HashSet,
         fmt::{Debug, Formatter},
@@ -323,7 +315,7 @@ impl X509Certificate {
     pub fn fingerprint(
         &self,
         algorithm: DigestAlgorithm,
-    ) -> Result<ring::digest::Digest, std::io::Error> {
+    ) -> Result<aws_lc_rs::digest::Digest, std::io::Error> {
         let raw = self.encode_der()?;
 
         let mut h = algorithm.digester();
@@ -333,12 +325,12 @@ impl X509Certificate {
     }
 
     /// Obtain the SHA-1 fingerprint of this certificate.
-    pub fn sha1_fingerprint(&self) -> Result<ring::digest::Digest, std::io::Error> {
+    pub fn sha1_fingerprint(&self) -> Result<aws_lc_rs::digest::Digest, std::io::Error> {
         self.fingerprint(DigestAlgorithm::Sha1)
     }
 
     /// Obtain the SHA-256 fingerprint of this certificate.
-    pub fn sha256_fingerprint(&self) -> Result<ring::digest::Digest, std::io::Error> {
+    pub fn sha256_fingerprint(&self) -> Result<aws_lc_rs::digest::Digest, std::io::Error> {
         self.fingerprint(DigestAlgorithm::Sha256)
     }
 
@@ -348,12 +340,12 @@ impl X509Certificate {
     }
 
     /// Obtain the certificate validity "not before" time.
-    pub fn validity_not_before(&self) -> DateTime<Utc> {
+    pub fn validity_not_before(&self) -> time::UtcDateTime {
         self.0.tbs_certificate.validity.not_before.clone().into()
     }
 
     /// Obtain the certificate validity "not after" time.
-    pub fn validity_not_after(&self) -> DateTime<Utc> {
+    pub fn validity_not_after(&self) -> time::UtcDateTime {
         self.0.tbs_certificate.validity.not_after.clone().into()
     }
 
@@ -365,8 +357,8 @@ impl X509Certificate {
     ///
     /// If `None`, the current time is used. This relies on the machine's
     /// wall clock to be accurate, of course.
-    pub fn time_constraints_valid(&self, compare_time: Option<DateTime<Utc>>) -> bool {
-        let compare_time = compare_time.unwrap_or(Utc::now());
+    pub fn time_constraints_valid(&self, compare_time: Option<time::UtcDateTime>) -> bool {
+        let compare_time = compare_time.unwrap_or(time::UtcDateTime::now());
 
         compare_time >= self.validity_not_before() && compare_time <= self.validity_not_after()
     }
@@ -898,15 +890,15 @@ pub struct X509CertificateBuilder {
     issuer: Option<Name>,
     extensions: rfc5280::Extensions,
     serial_number: i64,
-    not_before: chrono::DateTime<Utc>,
-    not_after: chrono::DateTime<Utc>,
+    not_before: time::UtcDateTime,
+    not_after: time::UtcDateTime,
     csr_attributes: Attributes,
 }
 
 impl Default for X509CertificateBuilder {
     fn default() -> Self {
-        let not_before = Utc::now();
-        let not_after = not_before + Duration::hours(1);
+        let not_before = time::UtcDateTime::now();
+        let not_after = not_before + time::Duration::hours(1);
 
         Self {
             subject: Name::default(),
@@ -966,7 +958,7 @@ impl X509CertificateBuilder {
     }
 
     /// Set the expiration time in terms of [Duration] since its currently set start time.
-    pub fn validity_duration(&mut self, duration: Duration) {
+    pub fn validity_duration(&mut self, duration: time::Duration) {
         self.not_after = self.not_before + duration;
     }
 
